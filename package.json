@@ -1,0 +1,25 @@
+{
+  "name": "quartz-plantuml-svg",
+  "version": "1.0.0",
+  "description": "Quartz transformer plugin: renders ```plantuml fences to inlined SVG at build time via a PlantUML server.",
+  "type": "module",
+  "license": "MIT",
+  "main": "dist/index.js",
+  "exports": {
+    ".": "./dist/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "quartz",
+    "quartz-plugin",
+    "plantuml",
+    "diagrams"
+  ],
+  "dependencies": {
+    "unist-util-visit": "^5.0.0"
+  }
+}
