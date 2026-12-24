@@ -81,21 +81,53 @@ function renderSvg(uml, opts) {
 }
 
 /**
+ * Per-diagram override comment: a line like
+ *     ' direction: top-down
+ * (single-quote PlantUML comment) disables the preamble's `left to right
+ * direction` for this one fence and is stripped from the source.
+ */
+function applyPreambleOverrides(uml) {
+  let disableDirection = false
+  const kept = uml
+    .split("\n")
+    .filter((l) => {
+      const m = l.match(/^'?\s*direction:\s*(\S+)/)
+      if (!m) return true
+      if (m[1] === "top-down") disableDirection = true
+      return m[1] !== "top-down"
+    })
+    .map((l) => (disableDirection ? l.replace(/^\s*left to right direction\s*$/, "") : l))
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+  return { uml: kept, disableDirection }
+}
+
+/**
  * Quartz transformer: replaces ```plantuml / ```puml fences with the inlined
- * SVG fetched from a PlantUML server at BUILD time. No <img> tags, no runtime
- * server dependency, diagram sources never reach the published site.
+ * SVG fetched from a PlantUML server at BUILD time. Clicking a diagram opens
+ * it at full size in a new tab. No <img> tags, no runtime server dependency,
+ * diagram sources never reach the published site.
  */
 export function PlantumlSvg(userOptions = {}) {
   const opts = { ...defaultOptions, ...userOptions }
 
   function inlineSvg(uml) {
-    let full
-    if (/^\s*@startuml/m.test(uml)) {
-      full = uml.replace(/@startuml/, opts.preamble ? `@startuml\n${opts.preamble}` : "@startuml")
-    } else {
-      full = `@startuml\n${[opts.preamble, uml].filter(Boolean).join("\n")}\n@enduml`
+    const { uml: overridden, disableDirection } = applyPreambleOverrides(uml)
+    let preamble = opts.preamble
+    if (disableDirection) {
+      preamble = preamble
+        .split("\n")
+        .filter((l) => !l.includes("left to right direction"))
+        .join("\n")
     }
-    return `<div class="plantuml-svg">${renderSvg(full, opts)}</div>`
+    let full
+    if (/^\s*@startuml/m.test(overridden)) {
+      full = overridden.replace(/@startuml/, preamble ? `@startuml\n${preamble}` : "@startuml")
+    } else {
+      full = `@startuml\n${[preamble, overridden].filter(Boolean).join("\n")}\n@enduml`
+    }
+    const svg = renderSvg(full, opts)
+    return `<div class="plantuml-svg" title="Click to open full size in a new tab">${svg}</div>`
   }
 
   return {
@@ -122,11 +154,8 @@ export function PlantumlSvg(userOptions = {}) {
         css: [
           {
             content: `
-              .plantuml-svg { max-width: 100%; overflow-x: auto; margin: 1.5em 0; cursor: zoom-in; }
-              .plantuml-svg svg { max-width: 100%; height: auto; display: block; margin: 0 auto; }
-              .plantuml-zoom-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.88); z-index: 99999; display: none; align-items: center; justify-content: center; cursor: zoom-out; }
-              .plantuml-zoom-overlay .plantuml-zoom-inner { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
-              .plantuml-zoom-overlay svg { max-width: 96vw; max-height: 96vh; }
+              .plantuml-svg { max-width: 100%; overflow-x: auto; margin: 1.5em 0; cursor: pointer; }
+              .plantuml-svg svg { max-width: 100%; max-height: 36rem; width: auto; height: auto; display: block; margin: 0 auto; }
             `,
             inline: true,
           },
@@ -135,47 +164,19 @@ export function PlantumlSvg(userOptions = {}) {
           {
             script: `
               (function () {
-                if (window.__plantumlZoom) return
-                window.__plantumlZoom = true
-                const overlay = document.createElement('div')
-                overlay.className = 'plantuml-zoom-overlay'
-                overlay.innerHTML = '<div class="plantuml-zoom-inner"></div>'
-                document.body.appendChild(overlay)
-                const inner = overlay.firstElementChild
-                let scale = 1, tx = 0, ty = 0, drag = null, moved = 0
-                function apply() { inner.style.transform = \`translate(\${tx}px,\${ty}px) scale(\${scale})\` }
-                function open(svg) {
-                  inner.innerHTML = ''
-                  inner.appendChild(svg.cloneNode(true))
-                  scale = 1; tx = 0; ty = 0
-                  overlay.style.display = 'flex'
-                  apply()
-                }
+                if (window.__plantumlNewTab) return
+                window.__plantumlNewTab = true
                 document.addEventListener('click', (e) => {
                   const t = e.target.closest && e.target.closest('.plantuml-svg')
-                  if (t) {
-                    const svg = t.querySelector('svg')
-                    if (svg) open(svg)
-                    return
-                  }
-                  if (moved > 5) { moved = 0; return } // click at the end of a drag: pan, not close
-                  overlay.style.display = 'none'
-                })
-                document.addEventListener('keydown', (ev) => { if (ev.key.startsWith('Esc')) overlay.style.display = 'none' })
-                overlay.addEventListener('wheel', (e) => {
+                  if (!t) return
                   e.preventDefault()
-                  const f = e.deltaY < 0 ? 1.2 : 1 / 1.2
-                  const ns = Math.min(10, Math.max(0.5, scale * f))
-                  const r = inner.getBoundingClientRect()
-                  const cx = e.clientX - r.left, cy = e.clientY - r.top
-                  tx = cx - (cx - tx) * (ns / scale)
-                  ty = cy - (cy - ty) * (ns / scale)
-                  scale = ns
-                  apply()
-                }, { passive: false })
-                overlay.addEventListener('mousedown', (e) => { if (e.button === 0) { drag = { x: e.clientX, y: e.clientY }; moved = 0; e.preventDefault() } })
-                document.addEventListener('mousemove', (e) => { if (drag) { moved += Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y); tx += e.clientX - drag.x; ty += e.clientY - drag.y; drag = { x: e.clientX, y: e.clientY }; apply() } })
-                document.addEventListener('mouseup', () => { drag = null })
+                  const svg = t.querySelector('svg')
+                  if (!svg) return
+                  const blob = new Blob([svg.outerHTML], { type: 'image/svg+xml' })
+                  const url = URL.createObjectURL(blob)
+                  const w = window.open(url, '_blank', 'noopener')
+                  if (!w) URL.revokeObjectURL(url)
+                })
               })()
             `,
             contentType: "inline",
