@@ -89,7 +89,12 @@ export function PlantumlSvg(userOptions = {}) {
   const opts = { ...defaultOptions, ...userOptions }
 
   function inlineSvg(uml) {
-    const full = opts.preamble ? `${opts.preamble}\n${uml}` : uml
+    let full
+    if (/^\s*@startuml/m.test(uml)) {
+      full = uml.replace(/@startuml/, opts.preamble ? `@startuml\n${opts.preamble}` : "@startuml")
+    } else {
+      full = `@startuml\n${[opts.preamble, uml].filter(Boolean).join("\n")}\n@enduml`
+    }
     return `<div class="plantuml-svg">${renderSvg(full, opts)}</div>`
   }
 
@@ -117,10 +122,64 @@ export function PlantumlSvg(userOptions = {}) {
         css: [
           {
             content: `
-              .plantuml-svg { max-width: 100%; overflow-x: auto; margin: 1.5em 0; }
+              .plantuml-svg { max-width: 100%; overflow-x: auto; margin: 1.5em 0; cursor: zoom-in; }
               .plantuml-svg svg { max-width: 100%; height: auto; display: block; margin: 0 auto; }
+              .plantuml-zoom-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.88); z-index: 99999; display: none; align-items: center; justify-content: center; cursor: zoom-out; }
+              .plantuml-zoom-overlay .plantuml-zoom-inner { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
+              .plantuml-zoom-overlay svg { max-width: 96vw; max-height: 96vh; }
             `,
             inline: true,
+          },
+        ],
+        js: [
+          {
+            script: `
+              (function () {
+                if (window.__plantumlZoom) return
+                window.__plantumlZoom = true
+                const overlay = document.createElement('div')
+                overlay.className = 'plantuml-zoom-overlay'
+                overlay.innerHTML = '<div class="plantuml-zoom-inner"></div>'
+                document.body.appendChild(overlay)
+                const inner = overlay.firstElementChild
+                let scale = 1, tx = 0, ty = 0, drag = null, moved = 0
+                function apply() { inner.style.transform = \`translate(\${tx}px,\${ty}px) scale(\${scale})\` }
+                function open(svg) {
+                  inner.innerHTML = ''
+                  inner.appendChild(svg.cloneNode(true))
+                  scale = 1; tx = 0; ty = 0
+                  overlay.style.display = 'flex'
+                  apply()
+                }
+                document.addEventListener('click', (e) => {
+                  const t = e.target.closest && e.target.closest('.plantuml-svg')
+                  if (t) {
+                    const svg = t.querySelector('svg')
+                    if (svg) open(svg)
+                    return
+                  }
+                  if (moved > 5) { moved = 0; return } // click at the end of a drag: pan, not close
+                  overlay.style.display = 'none'
+                })
+                document.addEventListener('keydown', (ev) => { if (ev.key.startsWith('Esc')) overlay.style.display = 'none' })
+                overlay.addEventListener('wheel', (e) => {
+                  e.preventDefault()
+                  const f = e.deltaY < 0 ? 1.2 : 1 / 1.2
+                  const ns = Math.min(10, Math.max(0.5, scale * f))
+                  const r = inner.getBoundingClientRect()
+                  const cx = e.clientX - r.left, cy = e.clientY - r.top
+                  tx = cx - (cx - tx) * (ns / scale)
+                  ty = cy - (cy - ty) * (ns / scale)
+                  scale = ns
+                  apply()
+                }, { passive: false })
+                overlay.addEventListener('mousedown', (e) => { if (e.button === 0) { drag = { x: e.clientX, y: e.clientY }; moved = 0; e.preventDefault() } })
+                document.addEventListener('mousemove', (e) => { if (drag) { moved += Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y); tx += e.clientX - drag.x; ty += e.clientY - drag.y; drag = { x: e.clientX, y: e.clientY }; apply() } })
+                document.addEventListener('mouseup', () => { drag = null })
+              })()
+            `,
+            contentType: "inline",
+            loadTime: "afterDOMReady",
           },
         ],
       }
