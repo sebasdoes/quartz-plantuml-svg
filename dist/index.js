@@ -54,6 +54,16 @@ function encode64(data) {
 
 const cache = new Map()
 
+// PlantUML stamps width/height attrs + an inline pixel style on the <svg>,
+// which overrides any stylesheet and makes scaling impossible. Keep the
+// viewBox, drop the fixed sizing.
+function normalizeSvg(svg) {
+  return svg
+    .replace(/(<svg[^>]*?)\s+width="[^"]*"/i, "$1")
+    .replace(/(<svg[^>]*?)\s+height="[^"]*"/i, "$1")
+    .replace(/(<svg[^>]*?)\s+style="[^"]*"/i, "$1")
+}
+
 function renderSvg(uml, opts) {
   const cacheKey = `${opts.server}/${opts.format}#${opts.preamble}#${uml}`
   const hit = cache.get(cacheKey)
@@ -126,7 +136,7 @@ export function PlantumlSvg(userOptions = {}) {
     } else {
       full = `@startuml\n${[preamble, overridden].filter(Boolean).join("\n")}\n@enduml`
     }
-    const svg = renderSvg(full, opts)
+    const svg = normalizeSvg(renderSvg(full, opts))
     return `<div class="plantuml-svg" title="Click to open full size in a new tab">${svg}</div>`
   }
 
@@ -172,7 +182,11 @@ export function PlantumlSvg(userOptions = {}) {
                   e.preventDefault()
                   const svg = t.querySelector('svg')
                   if (!svg) return
-                  const blob = new Blob([svg.outerHTML], { type: 'image/svg+xml' })
+                  const doc = '<!doctype html><html><head><meta charset="utf-8"><title>PlantUML diagram</title>' +
+                    '<style>html,body{margin:0;height:100%}body{display:flex;align-items:center;justify-content:center;background:#161618}' +
+                    'svg{max-width:98vw;max-height:98vh;width:auto;height:auto;display:block}</style></head><body>' +
+                    svg.outerHTML + '</body></html>'
+                  const blob = new Blob([doc], { type: 'text/html' })
                   const url = URL.createObjectURL(blob)
                   const w = window.open(url, '_blank', 'noopener')
                   if (!w) URL.revokeObjectURL(url)
